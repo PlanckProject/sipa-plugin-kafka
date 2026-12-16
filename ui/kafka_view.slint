@@ -1,0 +1,570 @@
+import { Button, CheckBox, ComboBox, LineEdit, ScrollView, TextEdit } from "std-widgets.slint";
+
+export struct KafkaHeader {
+    key: string,
+    value: string,
+}
+
+component KafkaActionButton inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> icon-only;
+    in property <color> bg;
+    in property <color> fg;
+    in property <color> outline;
+    in property <bool> disabled;
+    in property <int> count;
+    callback clicked <=> control.clicked;
+    forward-focus: control;
+
+    height: 30px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: control.has-focus ? root.fg : root.outline;
+    background: root.bg;
+    opacity: root.disabled ? 0.5 : 1;
+    Rectangle {
+        border-radius: parent.border-radius;
+        background: root.fg;
+        opacity: hit.pressed ? 0.15 : hit.has-hover ? 0.08 : 0;
+        animate opacity { duration: 100ms; }
+    }
+    HorizontalLayout {
+        padding-left: root.icon-only ? 0px : 11px;
+        padding-right: root.icon-only ? 0px : 11px;
+        spacing: 6px;
+        alignment: center;
+        cross-axis-alignment: center;
+        if root.icon.width > 0: Image {
+            width: 15px;
+            height: 15px;
+            source: root.icon;
+            colorize: root.fg;
+        }
+        if !root.icon-only: Text {
+            text: root.label;
+            font-size: 13px;
+            font-weight: 600;
+            color: root.fg;
+            vertical-alignment: center;
+        }
+        if root.count > 0: Rectangle {
+            height: 18px;
+            min-width: 18px;
+            border-radius: 9px;
+            background: root.fg.transparentize(90%);
+            HorizontalLayout {
+                padding-left: 5px;
+                padding-right: 5px;
+                Text { text: root.count; color: root.fg; font-size: 11px; vertical-alignment: center; horizontal-alignment: center; }
+            }
+        }
+    }
+    control := Button {
+        x: 0px;
+        width: parent.width;
+        height: parent.height;
+        opacity: 0;
+        text: root.label;
+        enabled: !root.disabled;
+    }
+    hit := TouchArea {
+        enabled: !root.disabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component KafkaPluginView inherits Rectangle {
+    in property <color> theme-surface;
+    in property <color> theme-surface-alt;
+    in property <color> theme-card;
+    in property <color> theme-border;
+    in property <color> theme-text;
+    in property <color> theme-text-muted;
+    in property <color> theme-accent;
+    in property <color> theme-accent-bg;
+    in property <color> plugin-accent;
+    private property <color> on-accent: root.theme-accent.to-oklch().lightness > 0.74 ? #051209 : #ffffff;
+    private property <length> gutter: root.width < 600px ? 10px : 16px;
+
+    in-out property <string> request-name;
+    in property <bool> is-loading;
+    in property <bool> is-connected;
+    in property <string> operation: "list_topics";
+    in property <string> brokers;
+    in property <string> client-id;
+    in property <string> timeout-ms;
+    in property <bool> tls;
+    in property <string> authentication: "none";
+    in property <string> username;
+    in property <string> password;
+    in property <string> topic;
+    in property <string> partition;
+    in property <string> record-key;
+    in property <string> value-encoding: "text";
+    in property <string> record-value;
+    in property <int> value-limit;
+    in property <int> large-value-bytes;
+    private property <bool> value-rejected;
+    in property <[KafkaHeader]> headers;
+    in property <string> start-position: "latest";
+    in property <string> offset;
+    in-out property <int> active-subtab: 0;
+
+    private property <bool> publishing: root.operation == "produce";
+    private property <bool> consuming: root.operation == "consume";
+    private property <[string]> tabs: root.publishing ? ["Record", "Headers", "Connection", "Auth"]
+        : root.consuming ? ["Consumer", "Connection", "Auth"] : ["Connection", "Auth"];
+    private property <string> section: root.tabs[root.active-subtab];
+
+    callback request-name-changed(string);
+    callback save-clicked();
+    callback send-clicked();
+    callback disconnect-clicked();
+    callback operation-changed(string);
+    callback field-changed(string, string);
+    callback tls-changed(bool);
+    callback add-header();
+    callback update-header-key(int, string);
+    callback update-header-value(int, string);
+    callback remove-header(int);
+
+    pure function unicode-scalar-count(value: string) -> int {
+        return (value.replace-all("", "\u{9}").character-count - 1) / 2;
+    }
+
+    background: root.theme-surface;
+    VerticalLayout {
+        x: 0px;
+        width: root.width;
+        height: root.height;
+        padding-left: root.gutter;
+        padding-right: root.gutter;
+        padding-top: root.height < 290px ? 8px : 12px;
+        padding-bottom: root.height < 290px ? 8px : 12px;
+        spacing: root.height < 290px ? 6px : 10px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: center;
+            Rectangle {
+                horizontal-stretch: 0;
+                height: 24px;
+                border-radius: 5px;
+                background: root.plugin-accent.transparentize(87%);
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 6px;
+                    alignment: center;
+                    cross-axis-alignment: center;
+                    Rectangle { width: 6px; height: 6px; border-radius: 3px; background: root.plugin-accent; }
+                    Text { text: "Kafka"; color: root.theme-text; font-size: 12px; font-weight: 600; }
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                height: 30px;
+                border-radius: 5px;
+                clip: true;
+                background: title-hit.has-hover ? root.theme-card : transparent;
+                title-hit := TouchArea {
+                    mouse-cursor: text;
+                    clicked => { title.focus(); }
+                    if !title.has-focus: Text {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        text: root.request-name == "" ? "Untitled Kafka request" : root.request-name;
+                        color: root.request-name == "" ? root.theme-text-muted : root.theme-text;
+                        font-size: 14px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    title := LineEdit {
+                        width: parent.width;
+                        height: parent.height;
+                        opacity: self.has-focus ? 1 : 0;
+                        accessible-label: "Request name";
+                        font-size: 14px;
+                        text <=> root.request-name;
+                        edited(val) => { root.request-name-changed(val); }
+                    }
+                }
+            }
+            if root.is-connected: KafkaActionButton {
+                label: "Disconnect";
+                fg: root.theme-surface.to-oklch().lightness > 0.6 ? #b4232e : #ff908b;
+                clicked => { root.disconnect-clicked(); }
+            }
+            KafkaActionButton {
+                icon: @image-url("icons/save.svg");
+                label: "Save";
+                outline: root.theme-border;
+                fg: root.theme-text;
+                clicked => { root.save-clicked(); }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            ComboBox {
+                width: 166px;
+                height: 36px;
+                accessible-label: "Operation";
+                model: ["List topics", "Publish record", "Consume records"];
+                current-index: root.publishing ? 1 : root.consuming ? 2 : 0;
+                selected(_) => {
+                    root.active-subtab = 0;
+                    root.operation-changed(self.current-index == 1 ? "produce" : self.current-index == 2 ? "consume" : "list_topics");
+                }
+            }
+            LineEdit {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                height: 36px;
+                accessible-label: "Bootstrap brokers";
+                placeholder-text: "broker1:9092, broker2:9092";
+                text: root.brokers;
+                edited(val) => { root.field-changed("brokers", val); }
+                accepted(_) => { if !root.is-loading { root.send-clicked(); } }
+            }
+            KafkaActionButton {
+                icon: @image-url("icons/send.svg");
+                label: root.is-loading ? "Running..." : root.publishing ? "Publish"
+                    : root.consuming ? (root.is-connected ? "Reconnect" : "Consume") : "List topics";
+                height: 36px;
+                min-width: 108px;
+                bg: root.theme-accent;
+                fg: root.on-accent;
+                disabled: root.is-loading;
+                clicked => { root.send-clicked(); }
+            }
+        }
+
+        Rectangle {
+            height: 34px;
+            Rectangle {
+                x: -root.gutter;
+                y: parent.height - 1px;
+                width: root.width;
+                height: 1px;
+                background: root.theme-border;
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 2px;
+                for tab[index] in root.tabs: KafkaActionButton {
+                    label: tab;
+                    height: 34px;
+                    count: tab == "Headers" ? root.headers.length : 0;
+                    fg: root.active-subtab == index ? root.theme-text : root.theme-text-muted;
+                    clicked => { root.active-subtab = index; }
+                    if root.active-subtab == index: Rectangle {
+                        y: parent.height - 2px;
+                        height: 2px;
+                        background: root.plugin-accent;
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            min-height: 0px;
+            clip: true;
+            if root.active-subtab == 0 && (root.publishing || root.consuming): VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    cross-axis-alignment: center;
+                    Text { width: 82px; text: "Topic"; color: root.theme-text; font-size: 13px; }
+                    LineEdit {
+                        min-width: 0px;
+                        horizontal-stretch: 1;
+                        accessible-label: "Topic";
+                        placeholder-text: "Topic name";
+                        text: root.topic;
+                        edited(val) => { root.field-changed("topic", val); }
+                    }
+                    Text { width: 60px; text: "Partition"; color: root.theme-text; font-size: 13px; }
+                    LineEdit {
+                        width: 90px;
+                        accessible-label: "Partition";
+                        text: root.partition;
+                        edited(val) => { root.field-changed("partition", val); }
+                    }
+                }
+                if root.publishing: HorizontalLayout {
+                    spacing: 10px;
+                    cross-axis-alignment: center;
+                    Text { width: 82px; text: "Record key"; color: root.theme-text; font-size: 13px; }
+                    LineEdit {
+                        min-width: 0px;
+                        horizontal-stretch: 1;
+                        accessible-label: "Record key";
+                        placeholder-text: root.value-encoding == "tombstone" ? "Required for a tombstone" : "Optional";
+                        text: root.record-key;
+                        edited(val) => { root.field-changed("key", val); }
+                    }
+                    ComboBox {
+                        width: 160px;
+                        accessible-label: "Value encoding";
+                        enabled: root.large-value-bytes == 0 || root.value-encoding == "tombstone";
+                        model: ["UTF-8", "Base64", "Tombstone"];
+                        current-index: root.value-encoding == "base64" ? 1 : root.value-encoding == "tombstone" ? 2 : 0;
+                        selected(_) => {
+                            root.field-changed("value_encoding", self.current-index == 1 ? "base64" : self.current-index == 2 ? "tombstone" : "text");
+                        }
+                    }
+                }
+                if root.publishing && root.value-encoding != "tombstone" && root.large-value-bytes > 0: Rectangle {
+                    vertical-stretch: 1;
+                    min-height: 0px;
+                    background: root.theme-surface-alt;
+                    border-radius: 8px;
+                    HorizontalLayout {
+                        y: 0px;
+                        height: parent.height;
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 10px;
+                        cross-axis-alignment: center;
+                        Text {
+                            horizontal-stretch: 1;
+                            wrap: word-wrap;
+                            text: "Too large to edit here (\{root.large-value-bytes} bytes of text). Publish uses the full value.";
+                            color: root.theme-text-muted;
+                            font-size: 12px;
+                        }
+                        KafkaActionButton {
+                            label: "Clear value";
+                            outline: root.theme-border;
+                            fg: root.theme-text;
+                            clicked => { root.field-changed("value", ""); }
+                        }
+                    }
+                }
+                if root.publishing && root.value-encoding != "tombstone" && root.value-rejected: Text {
+                    text: "Value too large for inline editing. The previous value was kept.";
+                    font-size: 12px;
+                    color: root.theme-text;
+                    wrap: word-wrap;
+                }
+                if root.publishing && root.value-encoding != "tombstone" && root.large-value-bytes == 0: TextEdit {
+                    vertical-stretch: 1;
+                    min-height: 0px;
+                    accessible-label: "Record value";
+                    font-family: "Consolas";
+                    font-size: 13px;
+                    placeholder-text: root.value-encoding == "base64" ? "Base64-encoded record value" : "Record value";
+                    text: root.record-value;
+                    edited(val) => {
+                        root.value-rejected = root.unicode-scalar-count(val) > root.value-limit;
+                        if root.value-rejected {
+                            self.text = root.record-value;
+                        } else {
+                            root.field-changed("value", val);
+                        }
+                    }
+                }
+                if root.consuming: HorizontalLayout {
+                    spacing: 10px;
+                    alignment: start;
+                    cross-axis-alignment: center;
+                    Text { width: 82px; text: "Start from"; color: root.theme-text; font-size: 13px; }
+                    ComboBox {
+                        width: 160px;
+                        accessible-label: "Start from";
+                        model: ["Latest", "Earliest", "Specific offset"];
+                        current-index: root.start-position == "earliest" ? 1 : root.start-position == "offset" ? 2 : 0;
+                        selected(_) => {
+                            root.field-changed("start", self.current-index == 1 ? "earliest" : self.current-index == 2 ? "offset" : "latest");
+                        }
+                    }
+                    if root.start-position == "offset": LineEdit {
+                        accessible-label: "Offset";
+                        placeholder-text: "Offset";
+                        text: root.offset;
+                        edited(val) => { root.field-changed("offset", val); }
+                    }
+                }
+                if root.consuming || root.value-encoding == "tombstone": Text {
+                    vertical-stretch: 1;
+                    wrap: word-wrap;
+                    font-size: 12px;
+                    color: root.theme-text-muted;
+                    text: root.consuming ? "Reads one partition without joining a group or committing offsets."
+                        : "A tombstone sends a null value for the specified key.";
+                }
+            }
+
+            if root.section == "Headers": VerticalLayout {
+                spacing: 10px;
+                HorizontalLayout {
+                    alignment: start;
+                    KafkaActionButton {
+                        icon: @image-url("icons/plus.svg");
+                        label: "Add header";
+                        bg: root.theme-accent-bg;
+                        fg: root.theme-text;
+                        clicked => { root.add-header(); }
+                    }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: root.theme-surface-alt;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: root.theme-border;
+                    if root.headers.length == 0: VerticalLayout {
+                        alignment: center;
+                        spacing: 4px;
+                        Text { text: "No record headers"; font-size: 13px; font-weight: 600; color: root.theme-text; horizontal-alignment: center; }
+                        Text { text: "Headers attach key-value metadata to the record."; font-size: 12px; color: root.theme-text-muted; horizontal-alignment: center; }
+                    }
+                    if root.headers.length > 0: ScrollView {
+                        content-width: self.visible-width;
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 6px;
+                            alignment: start;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text { horizontal-stretch: 1; preferred-width: 0px; min-width: 0px; text: "Name"; color: root.theme-text-muted; font-size: 12px; font-weight: 600; }
+                                Text { horizontal-stretch: 2; preferred-width: 0px; min-width: 0px; text: "Value"; color: root.theme-text-muted; font-size: 12px; font-weight: 600; }
+                                Rectangle { width: 32px; }
+                            }
+                            for row[idx] in root.headers: HorizontalLayout {
+                                spacing: 8px;
+                                LineEdit {
+                                    horizontal-stretch: 1;
+                                    preferred-width: 0px;
+                                    min-width: 0px;
+                                    height: 32px;
+                                    text: row.key;
+                                    placeholder-text: "Header name";
+                                    edited(val) => { root.update-header-key(idx, val); }
+                                }
+                                LineEdit {
+                                    horizontal-stretch: 2;
+                                    preferred-width: 0px;
+                                    min-width: 0px;
+                                    height: 32px;
+                                    text: row.value;
+                                    placeholder-text: "Header value";
+                                    edited(val) => { root.update-header-value(idx, val); }
+                                }
+                                KafkaActionButton {
+                                    icon: @image-url("icons/trash.svg");
+                                    label: "Remove header";
+                                    icon-only: true;
+                                    width: 32px;
+                                    height: 32px;
+                                    fg: root.theme-text-muted;
+                                    clicked => { root.remove-header(idx); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.section == "Connection": ScrollView {
+                content-width: self.visible-width;
+                VerticalLayout {
+                    spacing: 10px;
+                    alignment: start;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        cross-axis-alignment: center;
+                        Text { width: 132px; text: "Client ID"; color: root.theme-text; font-size: 13px; }
+                        LineEdit {
+                            horizontal-stretch: 1;
+                            accessible-label: "Client ID";
+                            text: root.client-id;
+                            edited(val) => { root.field-changed("client_id", val); }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: start;
+                        cross-axis-alignment: center;
+                        Text { width: 132px; text: "Request timeout"; color: root.theme-text; font-size: 13px; }
+                        LineEdit {
+                            width: 120px;
+                            accessible-label: "Request timeout in milliseconds";
+                            text: root.timeout-ms;
+                            edited(val) => { root.field-changed("timeout_ms", val); }
+                        }
+                        Text { text: "ms"; color: root.theme-text-muted; font-size: 12px; }
+                    }
+                    CheckBox {
+                        text: "Use TLS for broker connections";
+                        checked: root.tls;
+                        toggled => { root.tls-changed(self.checked); }
+                    }
+                    Text {
+                        text: "Separate multiple bootstrap brokers with commas, for example broker1:9092, broker2:9092.";
+                        wrap: word-wrap;
+                        color: root.theme-text-muted;
+                        font-size: 12px;
+                    }
+                }
+            }
+
+            if root.section == "Auth": ScrollView {
+                content-width: self.visible-width;
+                VerticalLayout {
+                    spacing: 10px;
+                    alignment: start;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: start;
+                        cross-axis-alignment: center;
+                        Text { width: 132px; text: "Authentication"; color: root.theme-text; font-size: 13px; }
+                        ComboBox {
+                            width: 220px;
+                            accessible-label: "Authentication";
+                            model: ["None", "SASL PLAIN", "SASL SCRAM-SHA-256", "SASL SCRAM-SHA-512"];
+                            private property <[string]> mechanisms: ["none", "plain", "scram-sha-256", "scram-sha-512"];
+                            current-index: root.authentication == "plain" ? 1 : root.authentication == "scram-sha-256" ? 2
+                                : root.authentication == "scram-sha-512" ? 3 : 0;
+                            selected(_) => { root.field-changed("authentication", self.mechanisms[self.current-index]); }
+                        }
+                    }
+                    if root.authentication == "none": Text {
+                        text: "No SASL credentials will be sent.";
+                        color: root.theme-text-muted;
+                        font-size: 12px;
+                    }
+                    if root.authentication != "none": HorizontalLayout {
+                        spacing: 12px;
+                        cross-axis-alignment: center;
+                        Text { width: 132px; text: "Username"; color: root.theme-text; font-size: 13px; }
+                        LineEdit {
+                            horizontal-stretch: 1;
+                            accessible-label: "SASL username";
+                            text: root.username;
+                            edited(val) => { root.field-changed("username", val); }
+                        }
+                    }
+                    if root.authentication != "none": HorizontalLayout {
+                        spacing: 12px;
+                        cross-axis-alignment: center;
+                        Text { width: 132px; text: "Password"; color: root.theme-text; font-size: 13px; }
+                        LineEdit {
+                            horizontal-stretch: 1;
+                            accessible-label: "SASL password";
+                            input-type: InputType.password;
+                            text: root.password;
+                            edited(val) => { root.field-changed("password", val); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

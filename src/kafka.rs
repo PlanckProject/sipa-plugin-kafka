@@ -83,7 +83,14 @@ impl ClientPlugin for KafkaPlugin {
     }
 
     fn ui_definition(&self) -> PluginUiDefinition {
-        ui::definition(self.manifest(), self.connection_schema())
+        ui::definition()
+    }
+
+    async fn update_editor(
+        &self,
+        update: sipa_plugin_sdk::ui::EditorUpdate,
+    ) -> Result<sipa_plugin_sdk::ui::EditorState, PluginError> {
+        ui::update_editor(update)
     }
 
     async fn execute(&self, request: PluginRequest) -> Result<PluginResponse, PluginError> {
